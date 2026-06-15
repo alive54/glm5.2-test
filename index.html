@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>雷电战机</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  overflow: hidden;
+  font-family: "Microsoft YaHei", sans-serif;
+}
+#wrap {
+  position: relative;
+  width: 480px;
+  height: 700px;
+  background: linear-gradient(#001a2e, #000814);
+  border: 2px solid #0af;
+  box-shadow: 0 0 30px #0af inset;
+  overflow: hidden;
+}
+canvas { display: block; }
+#hud {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  padding: 6px 12px;
+  display: flex;
+  justify-content: space-between;
+  color: #0ff;
+  font-size: 14px;
+  text-shadow: 0 0 6px #0af;
+  pointer-events: none;
+  z-index: 5;
+}
+#overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,10,25,.85);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  color: #0ff;
+  z-index: 10;
+  text-align: center;
+}
+#overlay h1 {
+  font-size: 38px;
+  letter-spacing: 6px;
+  text-shadow: 0 0 14px #0af;
+  margin-bottom: 12px;
+}
+#overlay p { color: #8cf; margin: 6px 0; font-size: 14px; }
+#overlay button {
+  margin-top: 18px;
+  padding: 10px 28px;
+  font-size: 16px;
+  background: transparent;
+  color: #0ff;
+  border: 1px solid #0af;
+  cursor: pointer;
+  letter-spacing: 2px;
+  transition: .2s;
+}
+#overlay button:hover {
+  background: #0af;
+  color: #000;
+  box-shadow: 0 0 18px #0af;
+}
+.hide { display: none !important; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <span>分数: <b id="score">0</b></span>
+    <span id="hpText">血量: ❤❤❤</span>
+    <span>关卡: <b id="level">1</b></span>
+  </div>
+  <canvas id="game" width="480" height="700"></canvas>
+  <div id="overlay">
+    <h1>雷电战机</h1>
+    <p>方向键 / WASD 移动</p>
+    <p>空格键 发射大招（清屏）</p>
+    <p>P 暂停</p>
+    <button id="startBtn">开始游戏</button>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+
+const scoreEl = document.getElementById('score');
+const hpEl = document.getElementById('hpText');
+const levelEl = document.getElementById('level');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+
+let state = 'menu'; // menu, playing, paused, over
+let score = 0, level = 1, frame = 0;
+let player, bullets, enemyBullets, enemies, particles, powerups, stars;
+let bossActive = false, boss = null;
+let keys = {};
+
+function reset(){
+  player = { x: W/2, y: H-80, w: 40, h: 44, speed: 5, hp: 3, cd: 0, power: 1, inv: 0, bombs: 2 };
+  bullets = []; enemyBullets = []; enemies = []; particles = []; powerups = [];
+  stars = [];
+  for(let i=0;i<80;i++) stars.push({x:Math.random()*W, y:Math.random()*H, s:Math.random()*2+0.5, sp:Math.random()*2+0.5});
+  score = 0; level = 1; frame = 0; bossActive=false; boss=null;
+  updateHUD();
+}
+
+function updateHUD(){
+  scoreEl.textContent = score;
+  hpEl.textContent = '血量: ' + '❤'.repeat(Math.max(0,player.hp));
+  levelEl.textContent = level;
+}
+
+// 输入
+window.addEventListener('keydown', e=>{
+  keys[e.key.toLowerCase()] = true;
+  if(e.key.toLowerCase()==='p' && state==='playing'){ state='paused'; }
+  else if(e.key.toLowerCase()==='p' && state==='paused'){ state='playing'; }
+  if(e.key===' ' && state==='playing' && player.bombs>0){
+    player.bombs--;
+    bullets = bullets; enemyBullets = []; // 清除敌弹
+    for(const en of enemies){ en.hp -= 5; }
+    for(let i=0;i<60;i++) particles.push({x:Math.random()*W,y:Math.random()*H,vx:(Math.random()-.5)*4,vy:(Math.random()-.5)*4,life:30,col:'#fff'});
+  }
+  if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase())) e.preventDefault();
+});
+window.addEventListener('keyup', e=>{ keys[e.key.toLowerCase()] = false; });
+
+function shoot(){
+  const p = player.power;
+  if(p>=3){
+    bullets.push({x:player.x-12,y:player.y-10,vx:0,vy:-10,w:4,h:14,dmg:1});
+    bullets.push({x:player.x+12,y:player.y-10,vx:0,vy:-10,w:4,h:14,dmg:1});
+    bullets.push({x:player.x,y:player.y-18,vx:0,vy:-12,w:5,h:16,dmg:2});
+    bullets.push({x:player.x-6,y:player.y-14,vx:-1.5,vy:-10,w:3,h:12,dmg:1});
+    bullets.push({x:player.x+6,y:player.y-14,vx:1.5,vy:-10,w:3,h:12,dmg:1});
+  } else if(p===2){
+    bullets.push({x:player.x-10,y:player.y-10,vx:0,vy:-11,w:4,h:14,dmg:1});
+    bullets.push({x:player.x+10,y:player.y-10,vx:0,vy:-11,w:4,h:14,dmg:1});
+    bullets.push({x:player.x,y:player.y-18,vx:0,vy:-12,w:5,h:16,dmg:2});
+  } else {
+    bullets.push({x:player.x,y:player.y-18,vx:0,vy:-12,w:4,h:16,dmg:1});
+  }
+}
+
+function spawnEnemy(){
+  const r = Math.random();
+  const lvBoost = 1 + (level-1)*0.3;
+  let e;
+  if(r < 0.7){
+    e = { type:'small', x:Math.random()*(W-40)+20, y:-30, w:30, h:30, hp:1*lvBoost|0||1, vx:0, vy:1.8+level*0.2, score:10, cd:60+Math.random()*80, col:'#f55' };
+  } else if(r < 0.92){
+    e = { type:'mid', x:Math.random()*(W-50)+25, y:-40, w:42, h:36, hp:3*lvBoost|0, vx:(Math.random()-.5)*1.5, vy:1.2+level*0.15, score:30, cd:40, col:'#fa0', shoot:true };
+  } else {
+    e = { type:'big', x:Math.random()*(W-70)+35, y:-60, w:64, h:56, hp:8*lvBoost|0, vx:(Math.random()-.5)*1, vy:0.8, score:80, cd:50, col:'#a0f', shoot:true };
+  }
+  enemies.push(e);
+}
+
+function spawnBoss(){
+  bossActive = true;
+  boss = { x: W/2, y: -120, w: 140, h: 100, hp: 80+level*40, maxhp: 80+level*40, vx: 1.5, vy: 0.6, cd: 30, phase:0, score: 500 };
+}
+
+function enemyShoot(e){
+  const dx = player.x - e.x, dy = player.y - e.y;
+  const d = Math.hypot(dx,dy)||1;
+  enemyBullets.push({x:e.x, y:e.y+e.h/2, vx:dx/d*3.5, vy:dy/d*3.5, r:5, col:'#ff3'});
+}
+
+function bossShoot(){
+  const b = boss;
+  if(b.phase===0){
+    for(let i=-3;i<=3;i++){
+      enemyBullets.push({x:b.x, y:b.y+b.h/2, vx:i*1.2, vy:3.5, r:5, col:'#f3f'});
+    }
+  } else if(b.phase===1){
+    const dx = player.x - b.x, dy = player.y - b.y;
+    const d = Math.hypot(dx,dy)||1;
+    for(let i=-2;i<=2;i++){
+      const ang = Math.atan2(dy,dx) + i*0.2;
+      enemyBullets.push({x:b.x, y:b.y, vx:Math.cos(ang)*4.5, vy:Math.sin(ang)*4.5, r:6, col:'#f33'});
+    }
+  } else {
+    for(let a=0;a<12;a++){
+      const ang = (a/12)*Math.PI*2 + frame*0.02;
+      enemyBullets.push({x:b.x, y:b.y, vx:Math.cos(ang)*3, vy:Math.sin(ang)*3, r:5, col:'#f0f'});
+    }
+  }
+}
+
+function hit(x1,y1,w1,h1,x2,y2,w2,h2){
+  return Math.abs(x1-x2) < (w1+w2)/2 && Math.abs(y1-y2) < (h1+h2)/2;
+}
+
+function explode(x,y,col,n=20){
+  for(let i=0;i<n;i++){
+    particles.push({x,y,vx:(Math.random()-.5)*6,vy:(Math.random()-.5)*6,life:25+Math.random()*15,col});
+  }
+}
+
+function update(){
+  frame++;
+  // 玩家
+  const p = player;
+  if(keys['arrowleft']||keys['a']) p.x -= p.speed;
+  if(keys['arrowright']||keys['d']) p.x += p.speed;
+  if(keys['arrowup']||keys['w']) p.y -= p.speed;
+  if(keys['arrowdown']||keys['s']) p.y += p.speed;
+  p.x = Math.max(p.w/2, Math.min(W-p.w/2, p.x));
+  p.y = Math.max(p.h/2, Math.min(H-p.h/2, p.y));
+  if(p.inv>0) p.inv--;
+  if(p.cd>0) p.cd--;
+  else { shoot(); p.cd = 8; }
+
+  // 星空
+  for(const s of stars){
+    s.y += s.sp; if(s.y>H) { s.y=0; s.x=Math.random()*W; }
+  }
+
+  // 子弹
+  for(const b of bullets){ b.x+=b.vx; b.y+=b.vy; }
+  bullets = bullets.filter(b=>b.y>-20 && b.y<H+20 && b.x>-20 && b.x<W+20);
+  for(const b of enemyBullets){ b.x+=b.vx; b.y+=b.vy; }
+  enemyBullets = enemyBullets.filter(b=>b.y>-20 && b.y<H+20 && b.x>-20 && b.x<W+20);
+
+  // 粒子
+  for(const pt of particles){ pt.x+=pt.vx; pt.y+=pt.vy; pt.vy+=0.1; pt.life--; }
+  particles = particles.filter(pt=>pt.life>0);
+
+  // 生成敌人
+  const spawnRate = Math.max(20, 60 - level*6);
+  if(!bossActive && frame % spawnRate === 0) spawnEnemy();
+
+  // Boss出现
+  if(!bossActive && score >= level*600){
+    spawnBoss();
+  }
+
+  // 敌人移动+射击
+  for(const e of enemies){
+    e.x += e.vx; e.y += e.vy;
+    if(e.x<e.w/2||e.x>W-e.w/2) e.vx*=-1;
+    if(e.shoot){
+      e.cd--;
+      if(e.cd<=0){ enemyShoot(e); e.cd = e.type==='big'?60:90; }
+    }
+  }
+  // 子弹击中敌人
+  for(const b of bullets){
+    for(const e of enemies){
+      if(hit(b.x,b.y,b.w,b.h, e.x,e.y,e.w,e.h)){
+        e.hp -= b.dmg; b.y = -999;
+        explode(b.x, b.y, '#ff8', 4);
+        if(e.hp<=0){ e.dead=true; score+=e.score; explode(e.x,e.y,e.col,25);
+          if(Math.random()<0.08) powerups.push({x:e.x,y:e.y,vy:1.5,type:'power'});
+          else if(Math.random()<0.05) powerups.push({x:e.x,y:e.y,vy:1.5,type:'bomb'});
+          else if(Math.random()<0.07) powerups.push({x:e.x,y:e.y,vy:1.5,type:'hp'});
+        }
+      }
+    }
+  }
+  enemies = enemies.filter(e=>!e.dead && e.y<H+50);
+
+  // Boss
+  if(bossActive){
+    const b = boss;
+    if(b.y<80) b.y += b.vy;
+    else { b.x += b.vx; if(b.x<b.w/2||b.x>W-b.w/2) b.vx*=-1; }
+    b.cd--;
+    if(b.cd<=0){
+      bossShoot();
+      b.cd = b.phase===2?40:35;
+      b.phase = b.hp < b.maxhp*0.33 ? 2 : b.hp < b.maxhp*0.66 ? 1 : 0;
+    }
+    // 子弹打boss
+    for(const bl of bullets){
+      if(hit(bl.x,bl.y,bl.w,bl.h, b.x,b.y,b.w,b.h)){
+        b.hp -= bl.dmg; bl.y=-999;
+        explode(bl.x,bl.y,'#ff8',3);
+      }
+    }
+    // 撞玩家
+    if(hit(b.x,b.y,b.w,b.h, p.x,p.y,p.w,p.h) && p.inv<=0){
+      p.hp--; p.inv=90; explode(p.x,p.y,'#0ff',30);
+    }
+    if(b.hp<=0){
+      score += b.score;
+      explode(b.x,b.y,'#f0f',80);
+      bossActive=false; boss=null;
+      level++; updateHUD();
+    }
+  }
+
+  // 道具
+  for(const pu of powerups){ pu.y += pu.vy; }
+  for(const pu of powerups){
+    if(hit(pu.x,pu.y,20,20, p.x,p.y,p.w,p.h)){
+      pu.dead=true;
+      if(pu.type==='power') p.power = Math.min(3, p.power+1);
+      else if(pu.type==='bomb') p.bombs++;
+      else if(pu.type==='hp') p.hp = Math.min(5, p.hp+1);
+      explode(pu.x,pu.y,'#0f0',15);
+      updateHUD();
+    }
+  }
+  powerups = powerups.filter(pu=>!pu.dead && pu.y<H+30);
+
+  // 敌弹/敌人撞玩家
+  if(p.inv<=0){
+    for(const b of enemyBullets){
+      if(hit(p.x,p.y,p.w,p.h, b.x,b.y,b.r*2,b.r*2)){
+        p.hp--; p.inv=90; b.dead=true; explode(p.x,p.y,'#0ff',25); break;
+      }
+    }
+    if(p.inv<=0){
+      for(const e of enemies){
+        if(hit(p.x,p.y,p.w,p.h, e.x,e.y,e.w,e.h)){
+          p.hp--; p.inv=90; e.hp-=5; explode(p.x,p.y,'#0ff',25); break;
+        }
+      }
+    }
+    enemyBullets = enemyBullets.filter(b=>!b.dead);
+  }
+
+  updateHUD();
+  if(p.hp<=0){
+    state='over';
+    explode(p.x,p.y,'#0ff',60);
+    overlay.classList.remove('hide');
+    overlay.querySelector('h1').textContent = '游戏结束';
+    overlay.querySelector('p').textContent = '';
+    overlay.querySelectorAll('p').forEach(n=>n.remove());
+    const ps = document.createElement('p');
+    ps.textContent = '最终分数: ' + score + '   关卡: ' + level;
+    overlay.querySelector('h1').after(ps);
+    startBtn.textContent = '重新开始';
+  }
+}
+
+// 绘制
+function drawShip(x,y,col,glow){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.shadowColor = glow; ctx.shadowBlur = 12;
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(0,-22);
+  ctx.lineTo(-8,-6); ctx.lineTo(-20,12); ctx.lineTo(-10,12);
+  ctx.lineTo(-4,4); ctx.lineTo(0,14); ctx.lineTo(4,4);
+  ctx.lineTo(10,12); ctx.lineTo(20,12); ctx.lineTo(8,-6);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-2,-14,4,10);
+  ctx.fillStyle = '#0ff';
+  ctx.fillRect(-3,-18,6,4);
+  // 尾焰
+  ctx.fillStyle = '#fa0';
+  ctx.beginPath();
+  ctx.moveTo(-4,12); ctx.lineTo(0,12+8+Math.random()*6); ctx.lineTo(4,12);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function drawEnemy(e){
+  ctx.save();
+  ctx.translate(e.x, e.y);
+  ctx.shadowColor = e.col; ctx.shadowBlur = 10;
+  ctx.fillStyle = e.col;
+  if(e.type==='small'){
+    ctx.beginPath();
+    ctx.moveTo(0,14); ctx.lineTo(-14,-10); ctx.lineTo(-6,-6); ctx.lineTo(0,-14);
+    ctx.lineTo(6,-6); ctx.lineTo(14,-10); ctx.closePath(); ctx.fill();
+  } else if(e.type==='mid'){
+    ctx.beginPath();
+    ctx.moveTo(0,-16); ctx.lineTo(18,-4); ctx.lineTo(14,12); ctx.lineTo(-14,12); ctx.lineTo(-18,-4);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.fillRect(-4,-4,8,8);
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(0,-26); ctx.lineTo(30,-10); ctx.lineTo(24,18); ctx.lineTo(10,24);
+    ctx.lineTo(-10,24); ctx.lineTo(-24,18); ctx.lineTo(-30,-10);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#ff0'; ctx.beginPath(); ctx.arc(0,0,8,0,7); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function render(){
+  ctx.fillStyle = '#000814';
+  ctx.fillRect(0,0,W,H);
+  // 星空
+  for(const s of stars){
+    ctx.fillStyle = `rgba(180,220,255,${0.3+s.s/4})`;
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  // 子弹
+  for(const b of bullets){
+    ctx.shadowColor='#0ff'; ctx.shadowBlur=8;
+    ctx.fillStyle='#3ff';
+    ctx.fillRect(b.x-b.w/2, b.y-b.h/2, b.w, b.h);
+  }
+  ctx.shadowBlur=0;
+  // 敌弹
+  for(const b of enemyBullets){
+    ctx.shadowColor=b.col; ctx.shadowBlur=8;
+    ctx.fillStyle=b.col;
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,7); ctx.fill();
+  }
+  ctx.shadowBlur=0;
+  // 敌人
+  for(const e of enemies) drawEnemy(e);
+  // Boss
+  if(bossActive){
+    const b = boss;
+    ctx.save();
+    ctx.translate(b.x,b.y);
+    ctx.shadowColor='#f0f'; ctx.shadowBlur=20;
+    ctx.fillStyle='#606';
+    ctx.beginPath();
+    ctx.moveTo(0,-b.h/2); ctx.lineTo(b.w/2,-b.h/4); ctx.lineTo(b.w/2-10,b.h/2);
+    ctx.lineTo(-b.w/2+10,b.h/2); ctx.lineTo(-b.w/2,-b.h/4); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle='#f0f'; ctx.beginPath(); ctx.arc(0,0,18,0,7); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(0,0,8,0,7); ctx.fill();
+    ctx.restore();
+    // 血条
+    ctx.fillStyle='#400'; ctx.fillRect(20,40,W-40,10);
+    ctx.fillStyle='#f0f'; ctx.fillRect(20,40,(W-40)*(b.hp/b.maxhp),10);
+  }
+  // 道具
+  for(const pu of powerups){
+    ctx.save();
+    ctx.translate(pu.x,pu.y);
+    ctx.shadowBlur=10;
+    const col = pu.type==='power'?'#0f0':pu.type==='bomb'?'#f80':'#f0f';
+    ctx.shadowColor=col; ctx.fillStyle=col;
+    ctx.beginPath(); ctx.arc(0,0,10,0,7); ctx.fill();
+    ctx.fillStyle='#000'; ctx.font='bold 12px sans-serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(pu.type==='power'?'P':pu.type==='bomb'?'B':'+', 0, 0);
+    ctx.restore();
+  }
+  // 玩家
+  if(state==='playing' || state==='paused'){
+    if(player.inv%6<3) drawShip(player.x, player.y, '#0cf', '#0af');
+  }
+  // 粒子
+  for(const pt of particles){
+    ctx.globalAlpha = Math.max(0, pt.life/40);
+    ctx.fillStyle = pt.col;
+    ctx.fillRect(pt.x-2, pt.y-2, 4, 4);
+  }
+  ctx.globalAlpha=1;
+  // 炸弹数
+  ctx.fillStyle='#fa0'; ctx.font='12px sans-serif'; ctx.textAlign='left';
+  ctx.fillText('炸弹: '+player.bombs, 12, H-12);
+
+  if(state==='paused'){
+    ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#0ff'; ctx.font='36px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('暂停', W/2, H/2);
+  }
+}
+
+function loop(){
+  if(state==='playing') update();
+  render();
+  requestAnimationFrame(loop);
+}
+
+startBtn.addEventListener('click', ()=>{
+  reset();
+  state='playing';
+  overlay.classList.add('hide');
+});
+
+reset();
+loop();
+</script>
+</body>
+</html>
